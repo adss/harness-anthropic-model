@@ -1,0 +1,229 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  target-project
+
+  The Spring Boot service under review by the Harness pipeline -- a small
+  checkout/discount API. This is PR #425's subject: "add checkout discount
+  for premium customers".
+
+  Version notes, each verified against Maven Central / official docs during
+  development (see README.md "What changed" for the full record with
+  source URLs):
+
+  - spring-boot-starter-parent:4.1.0
+      Confirmed real and current (central.sonatype.com/artifact/
+      org.springframework.boot/spring-boot-maven-plugin -> 4.1.0).
+      Spring Boot 4.1.0 requires Java >= 17 and supports up to Java 26
+      (docs.spring.io/spring-boot/system-requirements.html) -- Java 21
+      (this project's <maven.compiler.release>) is within that range.
+      Built on Spring Framework 7.x / Jakarta EE 11 / Servlet 6.1.
+
+  - JUnit 5 ONLY. Spring Boot 4's migration guide explicitly states JUnit 4
+    support has been removed ("ripped out JUnit 4" -- Javarevisited
+    migration guide, May 2026). spring-boot-starter-test on the 4.x train
+    pulls in JUnit Jupiter (5.x) by default; no JUnit 4 vintage engine is
+    added here.
+
+  - Undertow is NOT used. Spring Boot 4 dropped Undertow support entirely
+    (Servlet 6.1 incompatibility, per the official 4.0 migration guide) --
+    this project uses the default embedded Tomcat from
+    spring-boot-starter-web, which IS Servlet-6.1-compatible.
+
+  - org.jacoco:jacoco-maven-plugin:0.8.12
+      Coverage. 0.8.12 is the JaCoCo line used by current Spring Boot
+      starter-parent versions and supports Java 21 bytecode.
+
+  - com.github.spotbugs:spotbugs-maven-plugin:4.9.8.0 +
+    com.h3xstream.findsecbugs:findsecbugs-plugin:1.12.0
+      Static analysis + security-focused bug patterns (SQL injection,
+      command injection, etc.) -- the Java analogue of
+      eslint-plugin-security from the Node rebuild. Both versions
+      confirmed current on spotbugs.readthedocs.io (4.9.8 docs page,
+      published 2026) and Maven Central. SpotBugs 4.9.8.x officially
+      supports JDK 21 (spotbugs-maven-plugin GitHub README: "Usage allowed
+      to currently supported jdks (ie 11, 17, 21, 25, 26)").
+
+  H2 (in-memory database) is used for both the application and tests, so
+  the project has zero external database dependency -- consistent with the
+  Node rebuild's in-memory CustomerRepository, for the same reason
+  (reviewable/runnable without provisioning infrastructure).
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>4.1.0</version>
+    <relativePath/>
+  </parent>
+
+  <groupId>com.example</groupId>
+  <artifactId>checkout-service</artifactId>
+  <version>1.0.0</version>
+  <packaging>jar</packaging>
+
+  <name>checkout-service</name>
+  <description>
+    Checkout/discount service under review by the Harness pipeline (PR #425).
+  </description>
+
+  <properties>
+    <java.version>21</java.version>
+
+    <spotbugs-maven-plugin.version>4.9.8.0</spotbugs-maven-plugin.version>
+    <spotbugs.version>4.9.8</spotbugs.version>
+    <findsecbugs.version>1.12.0</findsecbugs.version>
+    <jacoco-maven-plugin.version>0.8.12</jacoco-maven-plugin.version>
+
+    <!-- Coverage gate threshold, mirrored in EvaluatorAgent's prompt and
+         in MetricsCollector's parsing of this report -- see
+         harness-agents/.../evaluator/EvaluatorAgent.java -->
+    <coverage.line.minimum>0.80</coverage.line.minimum>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-web</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-data-jpa</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-validation</artifactId>
+    </dependency>
+
+    <!-- In-memory database -- no external infrastructure required -->
+    <dependency>
+      <groupId>com.h2database</groupId>
+      <artifactId>h2</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+
+    <!-- Test (JUnit 5 / Jupiter, via spring-boot-starter-test on the 4.x train) -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+      </plugin>
+
+      <!-- ================== JaCoCo (coverage) ================== -->
+      <plugin>
+        <groupId>org.jacoco</groupId>
+        <artifactId>jacoco-maven-plugin</artifactId>
+        <version>${jacoco-maven-plugin.version}</version>
+        <executions>
+          <execution>
+            <id>prepare-agent</id>
+            <goals>
+              <goal>prepare-agent</goal>
+            </goals>
+          </execution>
+          <execution>
+            <!--
+              Bound to `verify` (not `test`), and `report` runs before
+              `check` within `verify`. MetricsCollector runs
+              `mvn verify -DskipITs` and reads
+              target/site/jacoco/jacoco.xml -- see
+              harness-agents/.../evaluator/MetricsCollector.java.
+            -->
+            <id>report</id>
+            <phase>verify</phase>
+            <goals>
+              <goal>report</goal>
+            </goals>
+          </execution>
+          <execution>
+            <id>jacoco-check</id>
+            <phase>verify</phase>
+            <goals>
+              <goal>check</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <rule>
+                  <element>BUNDLE</element>
+                  <limits>
+                    <limit>
+                      <counter>LINE</counter>
+                      <value>COVEREDRATIO</value>
+                      <minimum>${coverage.line.minimum}</minimum>
+                    </limit>
+                  </limits>
+                </rule>
+              </rules>
+              <!--
+                haltOnFailure=false: the Evaluator agent -- not the Maven
+                build itself -- is the merge gate. `mvn verify` always
+                completes and always writes jacoco.xml, even when coverage
+                is below threshold, so MetricsCollector can report the
+                ACTUAL percentage to the Evaluator rather than the build
+                dying before the report is written. The Evaluator applies
+                the 80% gate itself (see evaluator/prompt.md).
+              -->
+              <haltOnFailure>false</haltOnFailure>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+
+      <!-- ================== SpotBugs + Find Security Bugs ================== -->
+      <plugin>
+        <groupId>com.github.spotbugs</groupId>
+        <artifactId>spotbugs-maven-plugin</artifactId>
+        <version>${spotbugs-maven-plugin.version}</version>
+        <configuration>
+          <!--
+            XML output (not just HTML) so MetricsCollector can parse
+            findbugs results programmatically -- see
+            harness-agents/.../security/SecurityAgent.java.
+          -->
+          <xmlOutput>true</xmlOutput>
+          <effort>Max</effort>
+          <threshold>Low</threshold>
+          <!--
+            failOnError=false for the same reason as JaCoCo's
+            haltOnFailure=false above: SecurityAgent reads the XML report
+            and asks Claude to assess it; a non-zero SpotBugs exit code
+            should not prevent the report from being written and read.
+          -->
+          <failOnError>false</failOnError>
+        </configuration>
+        <dependencies>
+          <dependency>
+            <groupId>com.github.spotbugs</groupId>
+            <artifactId>spotbugs</artifactId>
+            <version>${spotbugs.version}</version>
+          </dependency>
+          <dependency>
+            <groupId>com.h3xstream.findsecbugs</groupId>
+            <artifactId>findsecbugs-plugin</artifactId>
+            <version>${findsecbugs.version}</version>
+          </dependency>
+        </dependencies>
+        <executions>
+          <execution>
+            <id>spotbugs-check</id>
+            <phase>verify</phase>
+            <goals>
+              <goal>check</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

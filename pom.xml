@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Root aggregator POM.
+
+  This POM is intentionally minimal and has NO <parent> of its own
+  (packaging = pom). It exists only to:
+    - declare the two modules (harness-agents, target-project)
+    - pin shared properties (Java version, dependency versions) via
+      <properties>, which child POMs inherit
+    - run `mvn` from the root and have it build/test both modules in the
+      correct order
+
+  harness-agents is a plain Java library (no Spring dependency) and does
+  NOT inherit from this POM's <properties> for its Java version directly --
+  it sets its own <maven.compiler.release> to avoid any ambiguity about
+  where that property is defined, since plain-Java and Spring-Boot-parented
+  modules resolve inherited properties differently in some Maven versions.
+  target-project's <parent> is spring-boot-starter-parent (see
+  target-project/pom.xml) -- a Maven module can only have ONE <parent>, so
+  it cannot also inherit from this aggregator. This aggregator therefore
+  carries NO properties that child modules rely on inheriting; each module's
+  POM is self-contained and independently buildable
+  (`cd harness-agents && mvn test` works without the aggregator).
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>com.harness</groupId>
+  <artifactId>harness-review-platform</artifactId>
+  <version>1.0.0</version>
+  <packaging>pom</packaging>
+
+  <name>Harness Code Review Platform</name>
+  <description>
+    Four-agent (Planner, Generator, Security, Evaluator) autonomous code
+    review pipeline, plus the Java/Spring Boot demo project it reviews.
+  </description>
+
+  <modules>
+    <module>harness-agents</module>
+    <module>target-project</module>
+  </modules>
+</project>

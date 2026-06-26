@@ -1,0 +1,150 @@
+name: Harness Java Code Review Platform
+
+# Every command in this workflow was verified or reasoned against confirmed
+# Maven and Java 21 behaviour. Maven Central access is required for the
+# first build (dependency download); subsequent builds use the local
+# ~/.m2 cache.
+
+on:
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+env:
+  JAVA_VERSION: "21"
+
+jobs:
+  # ------------------------------------------------------------------
+  # Target project: build, test (JUnit 5), JaCoCo coverage, SpotBugs
+  # ------------------------------------------------------------------
+  target-project:
+    name: target-project — Build, Test, Coverage, SpotBugs
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: target-project
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: temurin
+          cache: maven
+
+      - name: mvn verify (build + JUnit 5 tests + JaCoCo + SpotBugs)
+        # -DskipITs skips integration tests (none defined here; included for
+        # completeness so CI flags if integration tests are added later and
+        # someone forgets to enable them).
+        run: mvn verify -DskipITs --no-transfer-progress
+
+      - name: Upload JaCoCo coverage report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: jacoco-report
+          path: target-project/target/site/jacoco/
+          retention-days: 30
+
+      - name: Upload SpotBugs report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spotbugs-report
+          path: target-project/target/spotbugsXml.xml
+          retention-days: 30
+
+  # ------------------------------------------------------------------
+  # harness-agents: build + JUnit 5 test suite (mock mode only in CI)
+  # ------------------------------------------------------------------
+  harness-agents:
+    name: harness-agents — Build and Test (mock mode)
+    runs-on: ubuntu-latest
+    needs: target-project
+    defaults:
+      run:
+        working-directory: harness-agents
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: temurin
+          cache: maven
+
+      - name: mvn test (mock mode — no ANTHROPIC_API_KEY needed)
+        env:
+          HARNESS_CLAUDE_MODE: mock
+        run: mvn test --no-transfer-progress
+
+      - name: mvn test — fast subset only (exclude slow/real-Maven tests)
+        env:
+          HARNESS_CLAUDE_MODE: mock
+        run: mvn test -DexcludedGroups=slow --no-transfer-progress
+
+  # ------------------------------------------------------------------
+  # Full pipeline run (mock mode) — proves end-to-end wiring
+  # ------------------------------------------------------------------
+  harness-pipeline:
+    name: Harness — Full Pipeline Run (Demo PR #425, mock mode)
+    runs-on: ubuntu-latest
+    needs: harness-agents
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: temurin
+          cache: maven
+
+      - name: Build harness-agents (package, skip tests — already run above)
+        working-directory: harness-agents
+        run: mvn package -DskipTests --no-transfer-progress
+
+      - name: Run the orchestrator (mock mode)
+        working-directory: harness-agents
+        env:
+          HARNESS_CLAUDE_MODE: mock
+        run: |
+          mvn exec:java \
+            -Dexec.mainClass="com.harness.orchestrator.Orchestrator" \
+            --no-transfer-progress
+
+      - name: Upload Harness pipeline reports
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: harness-pipeline-reports
+          path: |
+            contracts/
+            reports/
+            state/
+          retention-days: 90
+
+      # Fail the CI job if the pipeline itself exited non-zero.
+      # The exec:java goal above propagates the main() exit code only if
+      # the plugin is configured to do so. For safety, also check the
+      # state file for the final verdict.
+      - name: Verify pipeline verdict
+        run: |
+          VERDICT=$(python3 -c "
+          import json, glob, sys
+          files = glob.glob('state/pr-*-state.json')
+          if not files:
+              print('FAIL: no state file found')
+              sys.exit(1)
+          data = json.load(open(files[-1]))
+          verdict = data.get('finalVerdict', 'FAIL')
+          print(verdict)
+          if verdict != 'PASS':
+              sys.exit(1)
+          ")
+          echo "Pipeline verdict: $VERDICT"

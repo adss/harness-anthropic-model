@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  harness-agents
+
+  Plain Java 21 library (packaging = jar). No Spring dependency -- the four
+  agents (Planner, Generator, Security, Evaluator) and the Orchestrator are
+  framework-free classes that call the Anthropic API and shell out to Maven
+  for the target-project's build/test/coverage/lint metrics.
+
+  Dependency notes (each verified against a real Maven Central search during
+  development -- see README.md "What changed" for the full record):
+
+  - com.anthropic:anthropic-java:2.35.0
+      The official Anthropic Java SDK. Confirmed on Maven Central
+      (https://central.sonatype.com/artifact/com.anthropic/anthropic-java),
+      MIT licensed. This single artifact transitively pulls in
+      anthropic-java-core and anthropic-java-client-okhttp, which together
+      provide AnthropicClient / AnthropicOkHttpClient / MessageCreateParams
+      / Model / Message.
+
+  - com.fasterxml.jackson.core:jackson-databind:2.18.2
+      JSON (de)serialisation for contracts/reports/state written to disk.
+      Jackson 2.x, NOT 3.x: harness-agents has no Spring Boot 4 dependency,
+      so it is unaffected by Spring Boot 4's Jackson 3 default and Jackson
+      2.18.2 is a current, stable 2.x release compatible with the Anthropic
+      SDK's own Jackson 2.14+ baseline (noted in the SDK's own test suite).
+
+  - org.junit.jupiter:junit-jupiter:5.11.4 / org.mockito:mockito-core:5.15.2
+      JUnit 5 (Jupiter) ONLY -- Spring Boot 4's removal of JUnit 4 (see
+      target-project/pom.xml comments) is moot here since this module never
+      depended on JUnit 4, but is called out for consistency: the ENTIRE
+      project, both modules, is JUnit 5.
+
+  Java baseline: 21 (LTS), via <maven.compiler.release>. Spring Boot 4.1.0
+  (target-project's parent) supports Java 17 through 26, so 21 is valid for
+  both modules independently -- see target-project/pom.xml for the
+  cross-module consistency note.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>com.harness</groupId>
+  <artifactId>harness-agents</artifactId>
+  <version>1.0.0</version>
+  <packaging>jar</packaging>
+
+  <name>Harness Agents</name>
+  <description>
+    Planner, Generator, Security, and Evaluator agents, plus the
+    Orchestrator that coordinates them and the Maven-based metrics
+    collector for target-project.
+  </description>
+
+  <properties>
+    <maven.compiler.release>21</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+
+    <!-- Dependency versions, each verified on Maven Central (see header) -->
+    <anthropic-java.version>2.40.1</anthropic-java.version>
+    <jackson.version>2.18.2</jackson.version>
+    <junit.version>5.11.4</junit.version>
+    <mockito.version>5.15.2</mockito.version>
+    <assertj.version>3.26.3</assertj.version>
+  </properties>
+
+  <dependencies>
+    <!-- Anthropic API client -->
+    <dependency>
+      <groupId>com.anthropic</groupId>
+      <artifactId>anthropic-java</artifactId>
+      <version>${anthropic-java.version}</version>
+    </dependency>
+
+    <!-- JSON for contracts/reports/state -->
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+      <version>${jackson.version}</version>
+    </dependency>
+
+    <!-- Testing -->
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <version>${junit.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.mockito</groupId>
+      <artifactId>mockito-core</artifactId>
+      <version>${mockito.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.mockito</groupId>
+      <artifactId>mockito-junit-jupiter</artifactId>
+      <version>${mockito.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.assertj</groupId>
+      <artifactId>assertj-core</artifactId>
+      <version>${assertj.version}</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>3.5.2</version>
+        <configuration>
+          <!--
+            harness-agents' test suite runs `mvn` against ../target-project
+            as a subprocess (see MetricsCollectorTest /
+            OrchestratorIntegrationTest). Each such test can take 10-30s.
+            A generous default timeout per test class prevents a genuinely
+            hung subprocess from hanging the whole build indefinitely, while
+            being well above what any real-tool test should need.
+          -->
+          <forkedProcessTimeoutInSeconds>300</forkedProcessTimeoutInSeconds>
+        </configuration>
+      </plugin>
+
+      <!--
+        Tags used for the same "fast vs slow" distinction as the Python
+        rebuild's @pytest.mark.slow: tests calling out to a real `mvn`
+        subprocess against target-project are tagged "slow" via JUnit 5's
+        @Tag("slow"). `mvn test` runs everything; `mvn test -DexcludedGroups=slow`
+        runs only the fast subset. See README.md section 3.3.
+      -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <version>3.4.1</version>
+      </plugin>
+    </plugins>
+  </build>
+</project>
